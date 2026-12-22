@@ -1,0 +1,161 @@
+{% extends "base.html" %}
+{% block title %}Overview Dashboard{% endblock %}
+{% block page_title %}Overview &amp; Security Control{% endblock %}
+
+{% block content %}
+<!-- Security Control Panel -->
+<section class="card control-panel">
+    <div class="card-header">
+        <span class="card-title">Security Command Center (MQTT: smartsecurity/system/cmd)</span>
+        <span class="badge badge-muted mono" id="ctrlDetailBadge">STATUS: UNKNOWN</span>
+    </div>
+
+    <div class="control-buttons">
+        <button type="button" class="ctrl-btn ctrl-btn-arm" id="btnArm">
+            <span class="ctrl-btn-title">ARM SYSTEM</span>
+            <span class="ctrl-btn-desc">Enable PIR + AI protection (waits for ESP32 confirmation)</span>
+        </button>
+
+        <button type="button" class="ctrl-btn ctrl-btn-reset" id="btnReset">
+            <span class="ctrl-btn-title">RESET ALARM</span>
+            <span class="ctrl-btn-desc">Silence buzzer &amp; LED while keeping current security mode</span>
+        </button>
+
+        <button type="button" class="ctrl-btn ctrl-btn-disarm" id="btnDisarm">
+            <span class="ctrl-btn-title">DISARM SYSTEM</span>
+            <span class="ctrl-btn-desc">Turn off protection (requires confirmation)</span>
+        </button>
+    </div>
+
+    <div class="pending-banner hidden" id="commandBanner"></div>
+</section>
+
+<!-- System Overview Cards -->
+<section class="grid-overview">
+    <div class="card">
+        <div class="stat-label">Security Mode</div>
+        <div class="stat-value" id="ovSecurityMode">UNKNOWN</div>
+        <div class="stat-sub mono" id="ovSystemDetail">Waiting for ESP32</div>
+    </div>
+
+    <div class="card">
+        <div class="stat-label">PIR Sensor (GPIO14)</div>
+        <div class="stat-value" id="ovPirState">UNKNOWN</div>
+        <div class="stat-sub mono" id="ovPirTime">No signal yet</div>
+    </div>
+
+    <div class="card">
+        <div class="stat-label">AI Camera</div>
+        <div class="stat-value" id="ovCameraState">IDLE</div>
+        <div class="stat-sub" id="ovAiProcSub">Checking process...</div>
+    </div>
+
+    <div class="card">
+        <div class="stat-label">YOLO Detection</div>
+        <div class="stat-value" id="ovYoloState">WAITING</div>
+        <div class="stat-sub mono" id="ovYoloTime">No verification yet</div>
+    </div>
+
+    <div class="card">
+        <div class="stat-label">Alarm (LED / Buzzer)</div>
+        <div class="stat-value" id="ovAlarmState">UNKNOWN</div>
+        <div class="stat-sub mono" id="ovAlarmTime">GPIO25 / GPIO26</div>
+    </div>
+
+    <div class="card">
+        <div class="stat-label">Telegram Gateway</div>
+        <div class="stat-value" id="ovTelegramState">CHECKING</div>
+        <div class="stat-sub">Remote Bot &amp; Alerts</div>
+    </div>
+</section>
+
+<!-- Real Metrics Counters -->
+<section class="grid-metrics">
+    <div class="card">
+        <div class="stat-label">PIR Motion Detections</div>
+        <div class="metric-number" style="color: var(--amber);" id="metricMotion">0</div>
+        <div class="stat-sub">Recorded in SQLite</div>
+    </div>
+
+    <div class="card">
+        <div class="stat-label">AI Confirmed Person</div>
+        <div class="metric-number" style="color: var(--red);" id="metricPerson">0</div>
+        <div class="stat-sub">YOLOv8n verified</div>
+    </div>
+
+    <div class="card">
+        <div class="stat-label">Alarms Triggered</div>
+        <div class="metric-number" style="color: var(--red);" id="metricAlarm">0</div>
+        <div class="stat-sub">Buzzer + LED ON</div>
+    </div>
+
+    <div class="card">
+        <div class="stat-label">AI Rejected (No Person)</div>
+        <div class="metric-number" style="color: var(--green);" id="metricNoPerson">0</div>
+        <div class="stat-sub">False PIR filtered</div>
+    </div>
+
+    <div class="card">
+        <div class="stat-label">Control Server Uptime</div>
+        <div class="metric-number" style="color: var(--cyan);" id="metricUptime">00:00:00</div>
+        <div class="stat-sub mono" id="metricStartedAt">--</div>
+    </div>
+</section>
+
+<!-- Chart + Latest Snapshot -->
+<section class="grid-two-col">
+    <div class="card">
+        <div class="card-header">
+            <span class="card-title">Today's Security Activity (Hourly SQLite Telemetry)</span>
+            <span class="badge badge-cyan mono" id="chartDateBadge">--</span>
+        </div>
+        <div class="chart-wrap">
+            <canvas id="activityChart" class="chart-canvas"></canvas>
+        </div>
+        <div style="display:flex; gap:18px; margin-top:10px; font-size:12px; color:var(--text-secondary);">
+            <span><span style="color:var(--amber);">&#9632;</span> PIR Motion</span>
+            <span><span style="color:var(--cyan);">&#9632;</span> AI Person</span>
+            <span><span style="color:var(--red);">&#9632;</span> Alarm ON</span>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header">
+            <span class="card-title">Latest Annotated AI Capture</span>
+            <a href="/camera" class="badge badge-cyan">Camera View &rarr;</a>
+        </div>
+        <div class="capture-frame" id="ovCaptureBox">
+            <span style="color:var(--text-muted);">No capture available</span>
+        </div>
+        <div class="stat-sub mono" id="ovCaptureMeta" style="margin-top:8px;">--</div>
+    </div>
+</section>
+
+<!-- Recent SQLite Events -->
+<section class="card">
+    <div class="card-header">
+        <span class="card-title">Recent System Events</span>
+        <a href="/history" class="badge badge-cyan">Full History &rarr;</a>
+    </div>
+    <div class="table-scroll">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>Time</th>
+                    <th>Event</th>
+                    <th>Source</th>
+                    <th>Description</th>
+                    <th>AI Result</th>
+                </tr>
+            </thead>
+            <tbody id="recentEventsBody">
+                <tr><td colspan="5" style="color:var(--text-muted);">Loading real-time events...</td></tr>
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+{% endblock %}

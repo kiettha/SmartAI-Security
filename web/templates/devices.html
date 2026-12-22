@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Device Management{% endblock %}
+{% block page_title %}Device &amp; Service Diagnostics{% endblock %}
+
+{% block content %}
+<div class="info-box" id="heartbeatAdvisory">
+    Checking ESP32 telemetry and device status...
+</div>
+
+<section class="grid-devices" id="devicesGrid">
+    <div class="card" style="color:var(--text-muted);">Loading device diagnostics...</div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    if (window.SmartSecurity && typeof window.SmartSecurity.initDevicesPage === "function") {
+        window.SmartSecurity.initDevicesPage();
+    }
+});
+</script>
+{% endblock %}

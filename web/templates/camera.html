@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Camera AI Monitoring{% endblock %}
+{% block page_title %}Camera AI Monitoring{% endblock %}
+
+{% block content %}
+<div class="info-box">
+    <strong>Trigger-on-PIR Architecture:</strong> PIR Motion (ESP32) &rarr; MQTT <span class="mono">smartsecurity/device/pir</span> &rarr;
+    <span class="mono">ai_mqtt_camera.py</span> opens camera &rarr; YOLOv8n verifies person &rarr; publishes result to <span class="mono">smartsecurity/ai/result</span>.
+    Web Control never opens a competing camera stream.
+</div>
+
+<section class="grid-overview">
+    <div class="card">
+        <div class="stat-label">Camera Service</div>
+        <div class="stat-value" id="camProcessStatus">CHECKING</div>
+        <div class="stat-sub mono" id="camIndexMeta">Camera Index: --</div>
+    </div>
+
+    <div class="card">
+        <div class="stat-label">Verification State</div>
+        <div class="stat-value" id="camVerifyState">IDLE</div>
+        <div class="stat-sub mono" id="camVerifyDuration">Last duration: --</div>
+    </div>
+
+    <div class="card">
+        <div class="stat-label">Latest AI Result</div>
+        <div class="stat-value" id="camAiResult">WAITING</div>
+        <div class="stat-sub mono" id="camVerifiedAt">--</div>
+    </div>
+
+    <div class="card">
+        <div class="stat-label">YOLO Engine</div>
+        <div class="stat-value" id="camYoloConfig">YOLOv8n CPU</div>
+        <div class="stat-sub mono" id="camConfMeta">Confidence: -- | Timeout: --</div>
+    </div>
+</section>
+
+<section class="grid-two-col">
+    <div class="card">
+        <div class="card-header">
+            <span class="card-title">Latest Detection Frame (YOLO Bounding Box)</span>
+            <span class="badge badge-cyan mono" id="latestCaptureBadge">--</span>
+        </div>
+        <div class="capture-frame" style="min-height: 300px; max-height: 440px;">
+            <img id="latestCaptureImg" src="" alt="Latest AI Capture" class="hidden" style="max-height: 420px; cursor: pointer;">
+            <span id="latestCaptureEmpty" style="color:var(--text-muted);">No detection snapshots found in captures/</span>
+        </div>
+        <div class="stat-sub mono" id="latestCaptureMeta" style="margin-top: 10px;">--</div>
+    </div>
+
+    <div class="card">
+        <div class="card-header">
+            <span class="card-title">Verification Pipeline Telemetry</span>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:12px; font-size:13px;">
+            <div style="padding:10px 12px; background:var(--bg-surface); border-radius:8px; border:1px solid var(--border-subtle);">
+                <div class="stat-label" style="margin-bottom:4px;">1. Security Gate</div>
+                <div>Mode: <strong class="mono" id="pipeMode">UNKNOWN</strong></div>
+            </div>
+            <div style="padding:10px 12px; background:var(--bg-surface); border-radius:8px; border:1px solid var(--border-subtle);">
+                <div class="stat-label" style="margin-bottom:4px;">2. PIR Trigger</div>
+                <div>Sensor: <strong class="mono" id="pipePir">UNKNOWN</strong></div>
+            </div>
+            <div style="padding:10px 12px; background:var(--bg-surface); border-radius:8px; border:1px solid var(--border-subtle);">
+                <div class="stat-label" style="margin-bottom:4px;">3. AI Inference</div>
+                <div>State: <strong class="mono" id="pipeAi">WAITING</strong></div>
+            </div>
+            <div style="padding:10px 12px; background:var(--bg-surface); border-radius:8px; border:1px solid var(--border-subtle);">
+                <div class="stat-label" style="margin-bottom:4px;">4. ESP32 Alarm Action</div>
+                <div>Alarm: <strong class="mono" id="pipeAlarm">UNKNOWN</strong></div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<section class="card">
+    <div class="card-header">
+        <span class="card-title">Recent Captures Gallery (captures/)</span>
+        <button class="btn" type="button" id="refreshCapturesBtn">Refresh Gallery</button>
+    </div>
+    <div class="grid-captures" id="capturesGallery">
+        <div style="color:var(--text-muted);">Loading captures...</div>
+    </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/camera.js') }}"></script>
+{% endblock %}
