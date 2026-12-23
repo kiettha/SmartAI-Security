@@ -5,28 +5,28 @@ from datetime import datetime
 
 import requests
 
-from web import config, database
+from web import config
 
 
 class TelegramSecurityService:
-    """Single-worker Telegram Bot polling & notification service."""
+    """Bot Telegram chay polling: nhan lenh /arm, /disarm, /reset, /status va gui canh bao."""
 
     def __init__(self, mqtt_service):
         self._mqtt = mqtt_service
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
-
         self._poll_thread: threading.Thread | None = None
         self._send_thread: threading.Thread | None = None
-        self._send_queue: queue.Queue = queue.Queue(maxsize=50)
+        self._send_queue: queue.Queue = queue.Queue(maxsize=40)
 
-        self._token, self._authorized_chat_ids = config.get_telegram_credentials()
-        self._status = "Not Configured" if not (self._token and self._authorized_chat_ids) else "Connecting"
+        token, chat_ids = config.get_telegram_credentials()
+        self._token = token
+        self._authorized_chat_ids = set(chat_ids)
+
+        self._status = "Connected" if config.is_telegram_configured() else "Not Configured"
         self._bot_username: str | None = None
         self._last_error: str | None = None
-        self._last_checked_at: str | None = None
 
-        # Deduplication tracking so unchanged events do not repeat
         self._last_notified_event: tuple[str, str] | None = None
         self._last_notified_mono: float = 0.0
 
@@ -34,39 +34,28 @@ class TelegramSecurityService:
         if not (self._token and self._authorized_chat_ids):
             with self._lock:
                 self._status = "Not Configured"
+                self._last_error = "Thieu TELEGRAM_BOT_TOKEN hoac TELEGRAM_CHAT_ID trong .env"
+            return
+
+        if self._poll_thread and self._poll_thread.is_alive():
             return
 
         self._stop_event.clear()
-
-        if not (self._send_thread and self._send_thread.is_alive()):
-            self._send_thread = threading.Thread(
-                target=self._send_worker,
-                name="telegram-sender",
-                daemon=True,
-            )
-            self._send_thread.start()
-
-        if not (self._poll_thread and self._poll_thread.is_alive()):
-            self._poll_thread = threading.Thread(
-                target=self._poll_worker,
-                name="telegram-poller",
-                daemon=True,
-            )
-            self._poll_thread.start()
+        self._send_thread = threading.Thread(
+            target=self._send_worker,
+            name="telegram-sender",
+            daemon=True,
+        )
+        self._poll_thread = threading.Thread(
+            target=self._poll_worker,
+            name="telegram-poller",
+            daemon=True,
+        )
+        self._send_thread.start()
+        self._poll_thread.start()
 
     def stop(self) -> None:
         self._stop_event.set()
-
-    def get_status_info(self) -> dict:
-        with self._lock:
-            return {
-                "status": self._status,
-                "configured": bool(self._token and self._authorized_chat_ids),
-                "bot_username": self._bot_username,
-                "authorized_chats_count": len(self._authorized_chat_ids),
-                "last_error": self._last_error,
-                "last_checked_at": self._last_checked_at,
-            }
 
     def get_status_label(self) -> str:
         with self._lock:
@@ -89,15 +78,10 @@ class TelegramSecurityService:
             pass
 
     def notify_event(self, event_type: str, message: str, image_path: str | None = None) -> None:
-        """Send non-duplicate system notifications to authorized Telegram chats."""
+        """Gui canh bao Telegram (tranh gui trung voi ai_mqtt_camera.py khi camera dang chay)."""
         if not (self._token and self._authorized_chat_ids):
             return
 
-        settings = database.get_settings()
-        if not bool(settings.get("telegram_notifications_enabled", True)):
-            return
-
-        # Avoid duplicate alerts when ai_mqtt_camera.py is already running and notifying
         ai_handled_events = {
             "ARM",
             "DISARM",
@@ -190,22 +174,19 @@ class TelegramSecurityService:
                     self._status = "Connected"
                     self._bot_username = result.get("username")
                     self._last_error = None
-                    self._last_checked_at = datetime.now().astimezone().isoformat(timespec="seconds")
                 return True
             with self._lock:
                 self._status = "Error"
                 self._last_error = str(data.get("description") or "getMe failed")
-                self._last_checked_at = datetime.now().astimezone().isoformat(timespec="seconds")
             return False
         except Exception as exc:
             with self._lock:
                 self._status = "Disconnected"
                 self._last_error = str(exc)
-                self._last_checked_at = datetime.now().astimezone().isoformat(timespec="seconds")
             return False
 
     def _drain_old_updates(self) -> int | None:
-        """Advance offset past queued pre-startup messages so stale commands never fire."""
+        """Bo qua tin nhan cu ton dong truoc khi web khoi dong de tranh chay nham lenh cu."""
         try:
             resp = requests.get(
                 self._api_url("getUpdates"),
@@ -215,8 +196,7 @@ class TelegramSecurityService:
             resp.raise_for_status()
             data = resp.json()
             if data.get("ok") and data.get("result"):
-                last_id = data["result"][-1]["update_id"]
-                return int(last_id) + 1
+                return int(data["result"][-1]["update_id"]) + 1
         except Exception:
             pass
         return None
@@ -256,11 +236,9 @@ class TelegramSecurityService:
                 with self._lock:
                     self._status = "Connected"
                     self._last_error = None
-                    self._last_checked_at = datetime.now().astimezone().isoformat(timespec="seconds")
 
                 for update in data.get("result") or []:
-                    update_id = int(update["update_id"])
-                    offset = update_id + 1
+                    offset = int(update["update_id"]) + 1
                     msg = update.get("message")
                     if msg:
                         self._handle_incoming_message(msg)
@@ -269,7 +247,6 @@ class TelegramSecurityService:
                 with self._lock:
                     self._status = "Disconnected"
                     self._last_error = str(exc)
-                    self._last_checked_at = datetime.now().astimezone().isoformat(timespec="seconds")
                 self._stop_event.wait(8.0)
             except Exception as exc:
                 with self._lock:
@@ -285,37 +262,34 @@ class TelegramSecurityService:
         if not chat_id or not text:
             return
 
-        # Strict Chat ID authorization check
+        # Kiem tra Chat ID hop le: chan nguoi la gui lenh bat/tat he thong
         if chat_id not in self._authorized_chat_ids:
-            database.insert_event(
-                "TELEGRAM_CMD",
-                f"Blocked unauthorized Telegram command attempt from chat ID {chat_id}.",
+            self._mqtt.record_event(
+                "TELEGRAM_DENIED",
+                f"Tu choi lenh Telegram tu Chat ID la: {chat_id}",
                 source="TELEGRAM",
             )
             self.enqueue_text(
                 chat_id,
-                "SMART AI SECURITY\n"
-                "Truy cap bi tu choi! Tai khoan nay khong duoc cap quyen dieu khien he thong.",
+                "SMART AI SECURITY\nTruy cap bi tu choi! Tai khoan nay khong co quyen dieu khien.",
             )
             return
 
-        # Parse command (strip optional @botname suffix)
         cmd = text.split()[0].split("@")[0].lower()
 
         if cmd == "/start":
-            database.insert_event("TELEGRAM_CMD", "Executed /start command.", source="TELEGRAM")
+            self._mqtt.record_event("TELEGRAM_CMD", "Da chay lenh /start", source="TELEGRAM")
             self.enqueue_text(
                 chat_id,
                 "SMART AI SECURITY - BOT DIEU KHIEN\n\n"
-                "Cac lenh ho tro:\n"
                 "/arm - Bat che do bao ve\n"
                 "/disarm - Tat che do bao ve\n"
                 "/reset - Tat bao dong (giu che do hien tai)\n"
-                "/status - Xem trang thai he thong hien tai",
+                "/status - Xem trang thai he thong",
             )
 
         elif cmd == "/status":
-            database.insert_event("TELEGRAM_CMD", "Executed /status query.", source="TELEGRAM")
+            self._mqtt.record_event("TELEGRAM_CMD", "Da kiem tra /status", source="TELEGRAM")
             snap = self._mqtt.get_snapshot(self.get_status_label())
             sys_info = snap["system"]
             mqtt_info = snap["mqtt"]
@@ -336,39 +310,25 @@ class TelegramSecurityService:
 
         elif cmd in ("/arm", "/disarm", "/reset"):
             mqtt_cmd = cmd[1:].upper()
-            database.insert_event(
-                "TELEGRAM_CMD",
-                f"Received Telegram command {cmd}.",
-                source="TELEGRAM",
-            )
-            result = self._mqtt.send_command(
-                mqtt_cmd,
-                source="TELEGRAM",
-                wait_confirm_sec=6.0,
-            )
+            self._mqtt.record_event("TELEGRAM_CMD", f"Nhan lenh {cmd} tu Telegram", source="TELEGRAM")
+            result = self._mqtt.send_command(mqtt_cmd, source="TELEGRAM", wait_confirm_sec=6.0)
+
             if not result["ok"]:
-                self.enqueue_text(
-                    chat_id,
-                    f"SMART AI SECURITY\nKhong the gui lenh {mqtt_cmd}: {result['error']}",
-                )
+                self.enqueue_text(chat_id, f"SMART AI SECURITY\nLoi gui lenh {mqtt_cmd}: {result['error']}")
                 return
 
             if result["status"] == "CONFIRMED":
                 self.enqueue_text(
                     chat_id,
                     f"SMART AI SECURITY\n"
-                    f"Lenh {mqtt_cmd} da duoc ESP32 xac nhan!\n"
+                    f"ESP32 da xac nhan lenh {mqtt_cmd}!\n"
                     f"Che do: {result['security_mode']} | Bao dong: {result['alarm_state']}",
                 )
             else:
                 self.enqueue_text(
                     chat_id,
                     f"SMART AI SECURITY\n"
-                    f"Da gui lenh {mqtt_cmd} qua MQTT nhung chua nhan duoc phan hoi tu ESP32 (Timeout).\n"
-                    f"Vui long kiem tra nguon va ket noi cua ESP32.",
+                    f"Da gui {mqtt_cmd} nhung ESP32 chua phan hoi (Timeout).",
                 )
         else:
-            self.enqueue_text(
-                chat_id,
-                "Lenh khong hop le. Dung /start de xem danh sach lenh.",
-            )
+            self.enqueue_text(chat_id, "Lenh khong hop le. Dung /start de xem danh sach lenh.")

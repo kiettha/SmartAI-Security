@@ -3,13 +3,8 @@ import network
 import time
 from umqtt.simple import MQTTClient
 
-# WIFI
-SSID = "ANH KIET"
-PASSWORD = "0905674006"
-
-# MQTT BROKER
-BROKER = "192.168.1.7"
-PORT = 1883
+# WIFI & MQTT BROKER (doc tu esp32_secrets.py)
+from esp32_secrets import SSID, PASSWORD, BROKER, PORT
 
 CLIENT_ID = b"smartai_esp32_01"
 

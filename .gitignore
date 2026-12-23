@@ -3,4 +3,7 @@
 __pycache__/
 *.pyc
 captures/
-database/
+esp32_secrets.py
+*.zip
+*.pid
+.web.pid

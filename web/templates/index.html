@@ -1,161 +1,134 @@
-{% extends "base.html" %}
-{% block title %}Overview Dashboard{% endblock %}
-{% block page_title %}Overview &amp; Security Control{% endblock %}
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token }}">
+    <title>SMART AI SECURITY - Local Control</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <header class="topbar">
+            <div>
+                <h1>SMART AI SECURITY</h1>
+                <div class="subtitle">Local Control Center &middot; <span id="liveClock">--</span></div>
+            </div>
+            <div class="badges">
+                <span class="pill" id="pillMqtt">MQTT: <strong>Connecting</strong></span>
+                <span class="pill" id="pillEsp32">ESP32: <strong>Unknown</strong></span>
+                <span class="pill" id="pillMode">MODE: <strong>UNKNOWN</strong></span>
+                <span class="pill" id="pillTelegram">Telegram: <strong>--</strong></span>
+            </div>
+        </header>
 
-{% block content %}
-<!-- Security Control Panel -->
-<section class="card control-panel">
-    <div class="card-header">
-        <span class="card-title">Security Command Center (MQTT: smartsecurity/system/cmd)</span>
-        <span class="badge badge-muted mono" id="ctrlDetailBadge">STATUS: UNKNOWN</span>
+        <!-- Bang dieu khien chinh -->
+        <section class="card">
+            <div class="card-header">
+                <span class="card-title">Dieu khien he thong</span>
+                <span class="mono muted" id="detailBadge">STATUS: UNKNOWN</span>
+            </div>
+            <div class="btn-grid">
+                <button type="button" class="ctrl-btn btn-arm" id="btnArm">
+                    <strong>ARM SYSTEM</strong>
+                    <span>Bat bao ve (PIR + Camera AI)</span>
+                </button>
+                <button type="button" class="ctrl-btn btn-reset" id="btnReset">
+                    <strong>RESET ALARM</strong>
+                    <span>Tat coi &amp; LED (giu che do hien tai)</span>
+                </button>
+                <button type="button" class="ctrl-btn btn-disarm" id="btnDisarm">
+                    <strong>DISARM SYSTEM</strong>
+                    <span>Tat bao ve (can xac nhan)</span>
+                </button>
+            </div>
+            <div id="commandBanner" class="banner hidden"></div>
+        </section>
+
+        <!-- Trang thai he thong -->
+        <section class="stats-grid">
+            <div class="card stat-card">
+                <div class="stat-label">Che do bao ve</div>
+                <div class="stat-value" id="stMode">UNKNOWN</div>
+                <div class="stat-sub mono" id="stDetail">Cho phan hoi ESP32</div>
+            </div>
+            <div class="card stat-card">
+                <div class="stat-label">Cam bien PIR (GPIO14)</div>
+                <div class="stat-value" id="stPir">UNKNOWN</div>
+                <div class="stat-sub mono" id="stBroker">--</div>
+            </div>
+            <div class="card stat-card">
+                <div class="stat-label">AI Camera (YOLOv8n)</div>
+                <div class="stat-value" id="stCamera">IDLE</div>
+                <div class="stat-sub" id="stAiProc">Dang kiem tra...</div>
+            </div>
+            <div class="card stat-card">
+                <div class="stat-label">Bao dong (LED / Coi)</div>
+                <div class="stat-value" id="stAlarm">UNKNOWN</div>
+                <div class="stat-sub mono" id="stAiResult">AI: Chua co</div>
+            </div>
+        </section>
+
+        <!-- Anh phat hien nguoi gan nhat -->
+        <section class="card">
+            <div class="card-header">
+                <span class="card-title">Anh phat hien nguoi gan nhat (captures/)</span>
+                <span class="mono muted" id="captureCount">0 anh</span>
+            </div>
+            <div id="capturesGrid" class="captures-grid">
+                <div class="muted">Chua co anh chup nao.</div>
+            </div>
+        </section>
+
+        <!-- 20 su kien gan nhat tren RAM -->
+        <section class="card">
+            <div class="card-header">
+                <span class="card-title">Su kien gan nhat (RAM - phien hien tai)</span>
+                <span class="mono muted" id="uptimeLabel">Uptime: 00:00:00</span>
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Thoi gian</th>
+                            <th>Su kien</th>
+                            <th>Nguon</th>
+                            <th>Mo ta</th>
+                        </tr>
+                    </thead>
+                    <tbody id="eventsBody">
+                        <tr><td colspan="4" class="muted">Chua co su kien nao.</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
     </div>
 
-    <div class="control-buttons">
-        <button type="button" class="ctrl-btn ctrl-btn-arm" id="btnArm">
-            <span class="ctrl-btn-title">ARM SYSTEM</span>
-            <span class="ctrl-btn-desc">Enable PIR + AI protection (waits for ESP32 confirmation)</span>
-        </button>
-
-        <button type="button" class="ctrl-btn ctrl-btn-reset" id="btnReset">
-            <span class="ctrl-btn-title">RESET ALARM</span>
-            <span class="ctrl-btn-desc">Silence buzzer &amp; LED while keeping current security mode</span>
-        </button>
-
-        <button type="button" class="ctrl-btn ctrl-btn-disarm" id="btnDisarm">
-            <span class="ctrl-btn-title">DISARM SYSTEM</span>
-            <span class="ctrl-btn-desc">Turn off protection (requires confirmation)</span>
-        </button>
-    </div>
-
-    <div class="pending-banner hidden" id="commandBanner"></div>
-</section>
-
-<!-- System Overview Cards -->
-<section class="grid-overview">
-    <div class="card">
-        <div class="stat-label">Security Mode</div>
-        <div class="stat-value" id="ovSecurityMode">UNKNOWN</div>
-        <div class="stat-sub mono" id="ovSystemDetail">Waiting for ESP32</div>
-    </div>
-
-    <div class="card">
-        <div class="stat-label">PIR Sensor (GPIO14)</div>
-        <div class="stat-value" id="ovPirState">UNKNOWN</div>
-        <div class="stat-sub mono" id="ovPirTime">No signal yet</div>
-    </div>
-
-    <div class="card">
-        <div class="stat-label">AI Camera</div>
-        <div class="stat-value" id="ovCameraState">IDLE</div>
-        <div class="stat-sub" id="ovAiProcSub">Checking process...</div>
-    </div>
-
-    <div class="card">
-        <div class="stat-label">YOLO Detection</div>
-        <div class="stat-value" id="ovYoloState">WAITING</div>
-        <div class="stat-sub mono" id="ovYoloTime">No verification yet</div>
-    </div>
-
-    <div class="card">
-        <div class="stat-label">Alarm (LED / Buzzer)</div>
-        <div class="stat-value" id="ovAlarmState">UNKNOWN</div>
-        <div class="stat-sub mono" id="ovAlarmTime">GPIO25 / GPIO26</div>
-    </div>
-
-    <div class="card">
-        <div class="stat-label">Telegram Gateway</div>
-        <div class="stat-value" id="ovTelegramState">CHECKING</div>
-        <div class="stat-sub">Remote Bot &amp; Alerts</div>
-    </div>
-</section>
-
-<!-- Real Metrics Counters -->
-<section class="grid-metrics">
-    <div class="card">
-        <div class="stat-label">PIR Motion Detections</div>
-        <div class="metric-number" style="color: var(--amber);" id="metricMotion">0</div>
-        <div class="stat-sub">Recorded in SQLite</div>
-    </div>
-
-    <div class="card">
-        <div class="stat-label">AI Confirmed Person</div>
-        <div class="metric-number" style="color: var(--red);" id="metricPerson">0</div>
-        <div class="stat-sub">YOLOv8n verified</div>
-    </div>
-
-    <div class="card">
-        <div class="stat-label">Alarms Triggered</div>
-        <div class="metric-number" style="color: var(--red);" id="metricAlarm">0</div>
-        <div class="stat-sub">Buzzer + LED ON</div>
-    </div>
-
-    <div class="card">
-        <div class="stat-label">AI Rejected (No Person)</div>
-        <div class="metric-number" style="color: var(--green);" id="metricNoPerson">0</div>
-        <div class="stat-sub">False PIR filtered</div>
-    </div>
-
-    <div class="card">
-        <div class="stat-label">Control Server Uptime</div>
-        <div class="metric-number" style="color: var(--cyan);" id="metricUptime">00:00:00</div>
-        <div class="stat-sub mono" id="metricStartedAt">--</div>
-    </div>
-</section>
-
-<!-- Chart + Latest Snapshot -->
-<section class="grid-two-col">
-    <div class="card">
-        <div class="card-header">
-            <span class="card-title">Today's Security Activity (Hourly SQLite Telemetry)</span>
-            <span class="badge badge-cyan mono" id="chartDateBadge">--</span>
-        </div>
-        <div class="chart-wrap">
-            <canvas id="activityChart" class="chart-canvas"></canvas>
-        </div>
-        <div style="display:flex; gap:18px; margin-top:10px; font-size:12px; color:var(--text-secondary);">
-            <span><span style="color:var(--amber);">&#9632;</span> PIR Motion</span>
-            <span><span style="color:var(--cyan);">&#9632;</span> AI Person</span>
-            <span><span style="color:var(--red);">&#9632;</span> Alarm ON</span>
+    <!-- Modal xac nhan DISARM -->
+    <div id="confirmModal" class="modal hidden">
+        <div class="modal-box">
+            <h3>Xac nhan DISARM</h3>
+            <p>Ban co chac muon tat che do bao ve? Cam bien PIR se khong kich hoat camera AI va coi bao dong nua.</p>
+            <div class="modal-actions">
+                <button type="button" class="btn" id="confirmCancelBtn">Huy</button>
+                <button type="button" class="btn btn-danger" id="confirmProceedBtn">Tat bao ve</button>
+            </div>
         </div>
     </div>
 
-    <div class="card">
-        <div class="card-header">
-            <span class="card-title">Latest Annotated AI Capture</span>
-            <a href="/camera" class="badge badge-cyan">Camera View &rarr;</a>
+    <!-- Modal phong to anh -->
+    <div id="imageModal" class="modal hidden">
+        <div class="modal-box modal-lg">
+            <div class="card-header">
+                <span class="card-title mono" id="imageModalTitle">Snapshot</span>
+                <button type="button" class="btn" id="imageModalClose">Dong</button>
+            </div>
+            <img id="imageModalImg" src="" alt="Detection Snapshot" class="modal-img">
+            <div id="imageModalMeta" class="mono muted" style="margin-top: 8px; font-size: 12px;"></div>
         </div>
-        <div class="capture-frame" id="ovCaptureBox">
-            <span style="color:var(--text-muted);">No capture available</span>
-        </div>
-        <div class="stat-sub mono" id="ovCaptureMeta" style="margin-top:8px;">--</div>
     </div>
-</section>
 
-<!-- Recent SQLite Events -->
-<section class="card">
-    <div class="card-header">
-        <span class="card-title">Recent System Events</span>
-        <a href="/history" class="badge badge-cyan">Full History &rarr;</a>
-    </div>
-    <div class="table-scroll">
-        <table class="data-table">
-            <thead>
-                <tr>
-                    <th>Time</th>
-                    <th>Event</th>
-                    <th>Source</th>
-                    <th>Description</th>
-                    <th>AI Result</th>
-                </tr>
-            </thead>
-            <tbody id="recentEventsBody">
-                <tr><td colspan="5" style="color:var(--text-muted);">Loading real-time events...</td></tr>
-            </tbody>
-        </table>
-    </div>
-</section>
-{% endblock %}
-
-{% block scripts %}
-<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
-{% endblock %}
+    <div id="toastContainer" class="toast-container"></div>
+    <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>

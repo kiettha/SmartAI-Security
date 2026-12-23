@@ -1,12 +1,16 @@
 
+import os
+from dotenv import load_dotenv
 import paho.mqtt.client as mqtt
+
+load_dotenv()
 
 # ==================================
 # MQTT CONFIGURATION
 # ==================================
 
-BROKER = "192.168.1.7"
-PORT = 1883
+BROKER = os.getenv("MQTT_BROKER", "192.168.1.7")
+PORT = int(os.getenv("MQTT_PORT", "1883"))
 
 CLIENT_ID = "smartai_python_test_01"
 

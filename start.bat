@@ -8,7 +8,7 @@ if not exist ".venv\Scripts\python.exe" (
     exit /b 1
 )
 
-REM Prevent running a second Web Control Center instance (avoids MQTT Client ID & Telegram polling conflicts)
+REM Tranh chay 2 tien trinh Web cung luc (tranh xung dot Client ID MQTT & Telegram polling)
 netstat -ano | findstr ":5000 " | findstr "LISTENING" >nul
 if %errorlevel%==0 (
     echo [INFO] SMART AI SECURITY Web Control Center is already listening on http://127.0.0.1:5000

@@ -1,99 +1,77 @@
 # SMART AI SECURITY – Local Control Center
 
-A local-first web control center for the **SMART AI SECURITY** IoT & AI surveillance system, built with **Python Flask**, **Paho MQTT**, **SQLite**, **YOLOv8n**, and **Telegram Bot** integration.
+Hệ thống giám sát & cảnh báo an ninh thông minh tích hợp **ESP32 (MicroPython)**, **PIR Motion Sensor**, **YOLOv8n AI Camera**, **MQTT (Mosquitto)**, **Telegram Bot** và **Web Control Center** chạy cục bộ (`http://127.0.0.1:5000`).
 
-> **Local Only:** Binds strictly to `http://127.0.0.1:5000` with no cloud database, no cloud MQTT, and no external hosting dependencies.
+> **Local Only:** Web chỉ lắng nghe trên `127.0.0.1:5000`, không dùng cloud và không cần database rời (lịch sử chính được gửi kèm ảnh trực tiếp qua Telegram, web lưu 20 sự kiện gần nhất trên RAM).
 
 ---
 
-## Project Structure
+## Cấu trúc dự án
 
-```
+```text
 C:\SmartAI-Security
-├── .venv/                  # Python 3.14 virtual environment
-├── .env                    # Secret credentials (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID)
-├── mosquitto.conf          # Local Mosquitto broker configuration (port 1883)
-├── ai_mqtt_camera.py       # Existing PIR-triggered OpenCV + YOLOv8n verification worker
-├── dashboard.py            # Legacy Tkinter desktop dashboard (preserved)
-├── captures/               # Annotated YOLO person snapshots (person_*.jpg)
-├── database/
-│   └── security.db         # SQLite event history & non-secret settings
+├── .env                        # Biến môi trường thật (token Telegram, IP Broker, Camera...)
+├── .env.example                # File mẫu cấu hình .env
+├── esp32_secrets.py            # Wi-Fi & MQTT Broker nạp lên ESP32 (không commit)
+├── esp32_secrets.example.py    # File mẫu esp32_secrets.py
+├── mosquitto.conf              # Cấu hình Mosquitto MQTT Broker cục bộ (port 1883)
+├── smartsecurity_ai_esp32.py   # Firmware MicroPython cho ESP32 (PIR, OLED, LED, Buzzer, LWT)
+├── ai_mqtt_camera.py           # Worker Camera + YOLOv8n (bật 10s khi có PIR, thấy người báo ngay)
+├── captures/                   # Ảnh chụp phát hiện người (tự giữ tối đa MAX_CAPTURES ảnh)
+├── tests/                      # Các script kiểm thử rời (camera, mqtt, esp32, telegram)
 ├── web/
-│   ├── app.py              # Flask server, REST APIs, localhost & CSRF protection
-│   ├── config.py           # Configuration & .env loader (secrets kept backend-only)
-│   ├── database.py         # Thread-safe SQLite manager
-│   ├── mqtt_service.py     # Dedicated MQTT client (Client ID: smartai_web_control_01)
-│   ├── telegram_service.py # Single-worker Telegram bot polling & alerts
-│   ├── templates/          # base.html, index.html, camera.html, history.html, devices.html, settings.html
-│   └── static/             # style.css, app.js, dashboard.js, camera.js
-├── requirements.txt
-├── start.bat
-└── stop.bat
+│   ├── config.py               # Đọc .env & khai báo MQTT topics
+│   ├── mqtt_service.py         # Kết nối MQTT, đồng bộ trạng thái & log 20 sự kiện trên RAM
+│   ├── telegram_service.py     # Polling lệnh Telegram (/arm, /disarm, /reset, /status)
+│   ├── app.py                  # Flask server, REST API & bảo mật localhost/CSRF
+│   ├── templates/index.html    # Giao diện điều khiển 1 trang duy nhất
+│   └── static/                 # css/style.css, js/app.js
+├── start.bat                   # Khởi động Web Control Center
+└── stop.bat                    # Dừng riêng Web Control Center
 ```
 
 ---
 
-## MQTT Protocol & Client IDs
+## Giao thức MQTT & Client IDs
 
-- **Broker:** `192.168.1.7:1883` (`MQTT 3.1.1`)
-- **Client IDs (must stay unique):**
-  - ESP32: `smartai_esp32_main`
-  - AI Camera: `smartai_camera_ai_01`
-  - Web Control Center: `smartai_web_control_01`
-- **Topics:**
-  - `smartsecurity/system/cmd` (`ARM`, `RESET`, `DISARM` — published with `retain=False`)
-  - `smartsecurity/device/status` (`ONLINE_DISARMED`, `ARMED`, `DISARMED`, `VERIFYING`, `AI_CONFIRMED`, `AI_REJECTED`, `AI_ERROR`, `AI_TIMEOUT`)
-  - `smartsecurity/device/pir` (`MOTION`, `CLEAR`)
-  - `smartsecurity/device/alarm` (`ON`, `OFF`)
-  - `smartsecurity/ai/result` (`PERSON`, `NO_PERSON`, `AI_ERROR`)
+* **Broker mặc định:** `192.168.1.7:1883` (`MQTT 3.1.1`, cấu hình trong `.env` và `esp32_secrets.py`)
+* **Client IDs (không được trùng):**
+  * ESP32: `smartai_esp32_main`
+  * AI Camera: `smartai_camera_ai_01`
+  * Web Control Center: `smartai_web_control_01`
+* **Topics:**
+  * `smartsecurity/system/cmd`: `ARM`, `RESET`, `DISARM`
+  * `smartsecurity/device/status`: `ONLINE_DISARMED`, `ARMED`, `DISARMED`, `VERIFYING`, `AI_CONFIRMED`, `AI_REJECTED`, `AI_ERROR`, `AI_TIMEOUT`, `OFFLINE`
+  * `smartsecurity/device/heartbeat`: `ONLINE` (mỗi 30s) / `OFFLINE` (Last Will & Testament)
+  * `smartsecurity/device/pir`: `MOTION`, `CLEAR`
+  * `smartsecurity/device/alarm`: `ON`, `OFF`
+  * `smartsecurity/ai/result`: `PERSON`, `NO_PERSON`, `AI_ERROR`
 
 ---
 
-## How to Start the Full System
+## Cách khởi chạy hệ thống
 
-1. **Start Mosquitto Broker** (local LAN on port `1883`):
+1. **Khởi động Mosquitto Broker** (port `1883`):
    ```bat
    mosquitto -c C:\SmartAI-Security\mosquitto.conf
    ```
-2. **Power on ESP32** running `smartsecurity_ai_esp32.py`.
-3. **Start AI Camera Worker** (if not already running):
+2. **Nạp lên ESP32** hai file `esp32_secrets.py` và `smartsecurity_ai_esp32.py` (cùng thư viện `ssd1306.py` nếu chưa có trên mạch) rồi cấp nguồn.
+3. **Chạy AI Camera Worker:**
    ```bat
    cd /d C:\SmartAI-Security
    .venv\Scripts\python.exe ai_mqtt_camera.py
    ```
-4. **Start Web Control Center**:
-   Double-click `start.bat` or run:
-   ```bat
-   C:\SmartAI-Security\start.bat
-   ```
-   Then open **http://127.0.0.1:5000** in your browser.
-
-To stop only the Web Control Center safely without affecting `ai_mqtt_camera.py` or `mosquitto`:
-```bat
-C:\SmartAI-Security\stop.bat
-```
+4. **Chạy Web Control Center:**
+   Mở `start.bat` (hoặc chạy trong terminal) rồi truy cập **http://127.0.0.1:5000**.
+   Để dừng riêng Web mà không ảnh hưởng camera/Mosquitto, chạy `stop.bat`.
 
 ---
 
-## Telegram Remote Control
+## Lệnh điều khiển qua Telegram
 
-Configure `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` inside `.env` (never exposed to the frontend).
-
-Supported commands for authorized Chat IDs:
-- `/start` – Show help and available commands
-- `/arm` – Send `ARM` command and confirm ESP32 status
-- `/disarm` – Send `DISARM` command and confirm ESP32 status
-- `/reset` – Send `RESET` command to silence alarm while preserving mode
-- `/status` – Query current Security Mode, ESP32, MQTT, PIR, Alarm, and AI Camera status
-
-Unauthorized Chat IDs receive an access-denied reply and are logged in SQLite.
-
----
-
-## Security Notes
-
-- Binds only to `127.0.0.1:5000` (never `0.0.0.0`).
-- Enforces `Host`, `Origin`/`Referer`, and `X-CSRF-Token` validation on state-changing requests.
-- Serves snapshots strictly from `captures/` with path-traversal protection.
-- Never stores or exposes `.env` tokens or passwords in SQLite, HTML, or JavaScript.
-- Does not auto-ARM on startup; state reflects real ESP32 MQTT telemetry.
+Cấu hình `TELEGRAM_BOT_TOKEN` và `TELEGRAM_CHAT_ID` trong `.env`.
+* `/start` – Xem danh sách lệnh
+* `/arm` – Bật chế độ bảo vệ
+* `/disarm` – Tắt chế độ bảo vệ
+* `/reset` – Tắt còi/LED báo động nhưng giữ nguyên chế độ hiện tại
+* `/status` – Xem trạng thái ESP32, MQTT, PIR, Alarm và AI Camera
